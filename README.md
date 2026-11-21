@@ -10,7 +10,9 @@ The four-hour GitHub Actions workflow is pushed to the repository, but it will n
 
 ## Chamber app modes
 
-The Chamber is served from `public/index.html`. **LIVE · Rank Photo** fetches the same public leaderboard endpoint directly in the browser, displays creator names, current rank, rank change, and the source `asOf` timestamp. The visualization maps rank to radial position and rank change to bend; these are visual encodings, not Motion scores. After five picks are locked, the lineup and lock snapshot are saved in that browser's `localStorage`; later public snapshots add per-creator rank progress without unlocking the picks. Reloading or closing the browser preserves the lineup on the same browser and device. **Start new draft** ends tracking and clears the saved lineup. This is local to one browser profile, not an account or cross-device sync.
+The desktop Chamber is served from `public/index.html`; screens up to 720px wide automatically open the dedicated, touch-friendly `public/mobile.html` page. The mobile page groups the roster, lineup, archive, and data guide into scrollable sections, keeps the mode badge and primary controls available while scrolling, and provides a **Switch to desktop chamber** link under **More tools**. Both pages use the same `public/app.js` engine and browser storage.
+
+**LIVE · Rank Photo** fetches the same public leaderboard endpoint directly in the browser, displays creator names, current rank, rank change, and the source `asOf` timestamp. The visualization maps rank to radial position and rank change to bend; these are visual encodings, not Motion scores. After five picks are locked, the lineup and lock snapshot are saved in that browser's `localStorage`; later public snapshots add per-creator rank progress without unlocking the picks. Reloading or closing the browser preserves the lineup on the same browser and device. **Start new draft** ends tracking and clears the saved lineup. This is local to one browser profile, not an account or cross-device sync.
 
 **DEMO (SIMULATED)** now uses the latest cached public roster as its draft pool when available: names, starting ranks, rank changes, and timestamp are real leaderboard data. Its weekly score paths, rank movement, monster/ghost world, and verdict calculations are generated simulation, not Motion results. The live snapshot is cached in browser `localStorage`; a public request is attempted on first load if there is no cache and refreshed no more often than once per four hours. A newer roster arriving during a round is held until the next round. A visible error is shown if loading fails; without cached data the app keeps its clearly marked generic simulated roster.
 
@@ -53,7 +55,7 @@ The existing workspace is linked to the deployed Vercel project. To redeploy the
 
 ### Test locally first
 
-The local `.env` file is read by the small Node.js runner. Keep it private and untracked. The runner serves the original prototype from `public/index.html` at `/` and the same API route handlers under `/api/`. It binds only to `127.0.0.1`; it does not emulate Vercel's deployment environment.
+The local `.env` file is read by the small Node.js runner. Keep it private and untracked. The runner serves `public/index.html` at `/`, the dedicated mobile page at `/mobile.html`, the shared app engine at `/app.js`, and the same API route handlers under `/api/`. It binds only to `127.0.0.1`; it does not emulate Vercel's deployment environment.
 
 1. `npm run dev` — expect `Local API server listening at http://127.0.0.1:3000`.
 2. Open `http://127.0.0.1:3000/` to load the Chamber, then select **Load live rank photo**; the history data is at `http://127.0.0.1:3000/api/history`.

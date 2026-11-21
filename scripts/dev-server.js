@@ -38,7 +38,12 @@ function sendError(res, status, message) {
 async function main() {
   loadLocalEnv();
 
-  const indexHtml = fs.readFileSync(path.join(process.cwd(), "public", "index.html"));
+  const publicDir = path.join(process.cwd(), "public");
+  const staticFiles = new Map([
+    ["/", { body: fs.readFileSync(path.join(publicDir, "index.html")), type: "text/html; charset=utf-8" }],
+    ["/mobile.html", { body: fs.readFileSync(path.join(publicDir, "mobile.html")), type: "text/html; charset=utf-8" }],
+    ["/app.js", { body: fs.readFileSync(path.join(publicDir, "app.js")), type: "text/javascript; charset=utf-8" }]
+  ]);
   const handlers = {
     "/api/collect": require("../api/collect"),
     "/api/history": require("../api/history")
@@ -48,10 +53,11 @@ async function main() {
 
   const server = http.createServer(async (req, res) => {
     const pathname = new URL(req.url, "http://127.0.0.1").pathname;
-    if (pathname === "/" && req.method === "GET") {
+    const staticFile = req.method === "GET" && staticFiles.get(pathname);
+    if (staticFile) {
       res.statusCode = 200;
-      res.setHeader("Content-Type", "text/html; charset=utf-8");
-      res.end(indexHtml);
+      res.setHeader("Content-Type", staticFile.type);
+      res.end(staticFile.body);
       return;
     }
 

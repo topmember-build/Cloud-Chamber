@@ -6,7 +6,7 @@ This project archives only the public response served by Motion's leaderboard at
 
 The Vercel project `cloud-chamber-motion` is deployed at [https://cloud-chamber-motion.vercel.app](https://cloud-chamber-motion.vercel.app). The Production environment has `CRON_SECRET` and both Upstash Redis settings configured. `/api/history` is responding and currently contains zero snapshots; the collector has not been run yet. Vercel Cron is configured to try collection daily at 12:07 UTC.
 
-The four-hour GitHub Actions schedule is not active yet: this workspace has no Git remote connected. After connecting the repository, add the `COLLECTOR_URL` variable with `https://cloud-chamber-motion.vercel.app` and the matching `CRON_SECRET` repository secret as described below.
+The four-hour GitHub Actions workflow is pushed to the repository, but it will not be able to call the collector until the repository variable `COLLECTOR_URL` and secret `CRON_SECRET` are added as described below.
 
 ## Chamber app modes
 
@@ -61,9 +61,8 @@ The local `.env` file is read by the small Node.js runner. Keep it private and u
 
 1. `npm test` — expect all schema tests to pass.
 2. `npx vercel deploy --prod --yes` — expect a successful production deployment at `https://cloud-chamber-motion.vercel.app`.
-3. Add a Git remote and push this workspace to the GitHub repository you choose; the repository must contain `.github/workflows/collect.yml`.
-4. In GitHub repository Settings → Secrets and variables → Actions, add variable `COLLECTOR_URL` with value `https://cloud-chamber-motion.vercel.app` and secret `CRON_SECRET` with the same value configured in Vercel.
-5. To trigger collection manually, run `$s=Read-Host 'CRON_SECRET' -AsSecureString; $b=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); try { Invoke-RestMethod -Uri 'https://cloud-chamber-motion.vercel.app/api/collect' -Headers @{Authorization=('Bearer '+[Runtime.InteropServices.Marshal]::PtrToStringBSTR($b))} } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }` — expect `status: stored` or `status: skipped`. Do not run it before the source's next update or within four hours of the previous collection.
+3. In GitHub repository Settings → Secrets and variables → Actions, add variable `COLLECTOR_URL` with value `https://cloud-chamber-motion.vercel.app` and secret `CRON_SECRET` with the same value configured in Vercel.
+4. To trigger collection manually, run `$s=Read-Host 'CRON_SECRET' -AsSecureString; $b=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); try { Invoke-RestMethod -Uri 'https://cloud-chamber-motion.vercel.app/api/collect' -Headers @{Authorization=('Bearer '+[Runtime.InteropServices.Marshal]::PtrToStringBSTR($b))} } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }` — expect `status: stored` or `status: skipped`. Do not run it before the source's next update or within four hours of the previous collection.
 
 The GitHub workflow also supports **Run workflow** in Actions → **Collect public leaderboard snapshot**. It calls the same protected route, and manual dispatch does not bypass the four-hour throttle.
 

@@ -178,6 +178,7 @@ const fmt=v=>Math.round(v).toLocaleString('en-US');
 const escapeHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const formatAsOf=s=>new Date(s).toLocaleString('en-GB',{timeZone:'UTC',year:'numeric',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hour12:false})+' UTC';
 const LIVE_CACHE_KEY='cloud-chamber-live-snapshot-v1';
+const LIVE_LINEUP_KEY='cloud-chamber-live-lineup-v1';
 function creatorName(i,limit){
   const row=demoRoster[i],name=row?row.name:'C-'+pad(i);
   return limit&&name.length>limit?name.slice(0,limit-1)+'…':name;
@@ -249,6 +250,7 @@ async function loadDataFile(file){
       livePicks=[];liveBaseline=snapshot;liveResult=null;livePhase='draft';
     }
     liveSnapshot=snapshot;mode='file';liveNextFetch=0;liveLastAttempt=0;
+    liveProgress=[];clearPersistedLiveLineup();
     setLiveError('');renderLivePanel();say('FILE LOADED. FILE DATA IS NOT LIVE.');
   }catch(error){
     setLiveError(error&&error.message?error.message:'Unable to read data file.','file');
@@ -272,9 +274,9 @@ let t=0,playing=false,phase='draft',locked=false,picks=[],speed=1,last=0,now=0,b
 let lastTick=0,soundOn=false,soundMuted=false,launchAt=-9,shakeAt=-9,justAdded=-1,msgTimer=0,wasDone=false;
 let rings=[],pings=[],flashes=[],parts=[],mouse=null,vcache=null,entryCode='';
 const shown={tot:0,rows:[]};
-let mode='demo',liveSnapshot=null,liveBaseline=null,livePicks=[],livePhase='draft',liveResult=null;
+let mode='demo',liveSnapshot=null,liveBaseline=null,livePicks=[],livePhase='draft',liveResult=null,liveProgress=[];
 let demoRoster=[],demoRosterAsOf='',demoRosterSource='none',pendingDemoSnapshot=null;
-let liveErrorText='',liveLastAttempt=0,liveNextFetch=0,liveTimer=0,liveHover=null,liveLoading=false,liveCacheError='';
+let liveErrorText='',liveLastAttempt=0,liveNextFetch=0,liveTimer=0,liveHover=null,liveLoading=false,liveCacheError='',livePersistenceError='';
 let snapshotHistory=[],historyLoading=true,historyError='',historyExpanded=false;
 const LIVE_URL='https://leaderboard.motion.game/api/leaderboard',UPDATE_MS=4*60*60*1000,UPDATE_GRACE_MS=7*60*1000;
 
@@ -813,13 +815,16 @@ async function fetchSnapshotHistory(){
   }catch(error){
     historyError=error&&error.message?error.message:'Unable to load snapshot history.';
   }finally{
-    historyLoading=false;renderSnapshotHistory();
+    historyLoading=false;
+    if(livePhase==='locked'){
+      updateLockedProgress(snapshotHistory);
+      if(mode==='live')renderLivePanel();
+    }
+    renderSnapshotHistory();
   }
 }
-function nextLiveFetchAt(asOf,now=Date.now()){
-  let due=Date.parse(asOf)+UPDATE_MS+UPDATE_GRACE_MS;
-  while(due<=now)due+=UPDATE_MS;
-  return due;
+function nextLiveFetchAt(asOf){
+  return Date.parse(asOf)+UPDATE_MS+UPDATE_GRACE_MS;
 }
 function configureDemoRoster(snapshot,source){
   demoRoster=snapshot.rows.slice().sort((a,b)=>a.position-b.position);
@@ -854,6 +859,95 @@ function saveCachedSnapshot(snapshot,attemptedAt){
   }catch(error){
     liveCacheError='Browser storage is unavailable; the live roster may need to reload next visit.';
   }
+}
+function persistLiveLineup(){
+  try{
+    if(livePhase!=='locked'||!liveBaseline||livePicks.length!==5){
+      localStorage.removeItem(LIVE_LINEUP_KEY);
+      livePersistenceError='';
+      return;
+    }
+    localStorage.setItem(LIVE_LINEUP_KEY,JSON.stringify({
+      version:1,baseline:liveBaseline,picks:livePicks,progress:liveProgress
+    }));
+    livePersistenceError='';
+  }catch(error){
+    livePersistenceError='Your locked picks could not be saved in this browser.';
+  }
+}
+function restoreLiveLineup(){
+  try{
+    const raw=localStorage.getItem(LIVE_LINEUP_KEY);
+    if(!raw)return false;
+    const saved=JSON.parse(raw);
+    if(!saved||saved.version!==1||!Array.isArray(saved.picks))throw new Error('Saved lineup format is invalid.');
+    liveBaseline=normalizeLiveSnapshot(saved.baseline);
+    livePicks=Array.from(new Set(saved.picks.filter(id=>typeof id==='string')));
+    if(livePicks.length!==5||livePicks.some(id=>!liveBaseline.rows.some(row=>row.id===id)))
+      throw new Error('Saved lineup does not contain five valid creators.');
+    liveProgress=(Array.isArray(saved.progress)?saved.progress:[]).filter(item=>
+      item&&typeof item.asOf==='string'&&Number.isFinite(Date.parse(item.asOf))&&Array.isArray(item.rows)
+    ).map(item=>({
+      asOf:item.asOf,
+      rows:item.rows.filter(row=>row&&typeof row.id==='string'&&typeof row.name==='string'&&
+        (row.position===null||Number.isInteger(row.position))&&
+        (row.delta===null||Number.isInteger(row.delta))
+      ).map(row=>({id:row.id,name:row.name,position:row.position,delta:row.delta,isNew:row.isNew===true}))
+    })).filter(item=>Date.parse(item.asOf)>Date.parse(liveBaseline.asOf));
+    if(!liveSnapshot||Date.parse(liveSnapshot.asOf)<Date.parse(liveBaseline.asOf))liveSnapshot=liveBaseline;
+    if(!liveLastAttempt)liveLastAttempt=Date.parse(liveSnapshot.capturedAt);
+    liveNextFetch=Math.max(liveNextFetch,nextLiveFetchAt(liveSnapshot.asOf),liveLastAttempt+UPDATE_MS);
+    livePhase='locked';liveResult=null;mode='live';
+    return true;
+  }catch(error){
+    liveBaseline=null;livePicks=[];liveProgress=[];livePhase='draft';
+    livePersistenceError='Saved LIVE picks could not be restored. Start a new draft.';
+    return false;
+  }
+}
+function clearPersistedLiveLineup(){
+  liveProgress=[];
+  try{
+    localStorage.removeItem(LIVE_LINEUP_KEY);
+    livePersistenceError='';
+  }catch(error){
+    livePersistenceError='The previous locked picks could not be cleared from this browser.';
+  }
+}
+function summarizeLiveProgress(snapshot){
+  const current=new Map(snapshot.rows.map(row=>[row.id,row]));
+  const baseline=new Map(liveBaseline.rows.map(row=>[row.id,row]));
+  return{
+    asOf:snapshot.asOf,
+    rows:livePicks.map(id=>{
+      const row=current.get(id),start=baseline.get(id);
+      return{id,name:row?row.name:start?start.name:id,position:row?row.position:null,
+        delta:row?row.delta:null,isNew:row?row.isNew:false};
+    })
+  };
+}
+function updateLockedProgress(snapshots){
+  if(livePhase!=='locked'||!liveBaseline)return;
+  const afterBaseline=(snapshots||[]).filter(snapshot=>snapshot&&
+    Date.parse(snapshot.asOf)>Date.parse(liveBaseline.asOf));
+  if(liveSnapshot&&Date.parse(liveSnapshot.asOf)>Date.parse(liveBaseline.asOf))afterBaseline.push(liveSnapshot);
+  const unique=new Map(afterBaseline.map(snapshot=>[snapshot.asOf,snapshot]));
+  const ordered=Array.from(unique.values()).sort((a,b)=>Date.parse(a.asOf)-Date.parse(b.asOf));
+  const progressByDate=new Map(liveProgress.map(item=>[item.asOf,item]));
+  ordered.forEach(snapshot=>progressByDate.set(snapshot.asOf,summarizeLiveProgress(snapshot)));
+  liveProgress=Array.from(progressByDate.values())
+    .filter(item=>Date.parse(item.asOf)>Date.parse(liveBaseline.asOf))
+    .sort((a,b)=>Date.parse(a.asOf)-Date.parse(b.asOf)).slice(-30);
+  const latest=ordered[ordered.length-1];
+  if(latest){
+    if(!liveSnapshot||Date.parse(latest.asOf)>Date.parse(liveSnapshot.asOf)){
+      liveSnapshot=latest;
+      saveCachedSnapshot(latest,liveLastAttempt);
+    }
+    liveResult=liveVerdict(liveBaseline,latest);
+    liveNextFetch=Math.max(liveNextFetch,nextLiveFetchAt(latest.asOf),liveLastAttempt+UPDATE_MS);
+  }
+  persistLiveLineup();
 }
 function setLiveError(message,source='live'){
   liveErrorText=message||'';
@@ -918,6 +1012,7 @@ function updateModeControls(){
     clearTimeout(liveTimer);
     if((demoRosterSource==='live'&&liveSnapshot)||(!liveSnapshot&&liveLastAttempt))scheduleLiveRefresh();
   }
+  if(livePersistenceError)el.note.textContent+=' '+livePersistenceError;
 }
 function renderLiveCandidates(){
   if(!liveSnapshot)return;
@@ -946,13 +1041,40 @@ function renderDemoCandidates(){
     (chosen.has(i)?'✓':'PICK')+'</button></div>').join('')||
     '<div class="hint">No creators match that name.</div>';
 }
+function renderLiveProgress(){
+  const baseline=new Map(liveBaseline.rows.map(row=>[row.id,row]));
+  const rowsFor=progress=>{
+    const current=new Map(progress.rows.map(row=>[row.id,row]));
+    return livePicks.map(id=>{
+      const before=baseline.get(id),row=current.get(id);
+      let movement='not present in both snapshots';
+      if(before&&row&&row.position!==null){
+        const change=before.position-row.position;
+        movement='#'+before.position+' → #'+row.position+'  '+
+          (change>0?'↑'+change:change<0?'↓'+Math.abs(change):'→0')+
+          ' · '+(row.delta===null?'no rank change':rankChangeLabel(row));
+      }
+      return'<div class="dl"><span>'+escapeHtml(row?row.name:before?before.name:id)+'</span><b>'+escapeHtml(movement)+'</b></div>';
+    }).join('');
+  };
+  if(!liveProgress.length)return'<div class="hint">Your five picks are saved in this browser. Progress will appear when a newer public snapshot is collected.</div>';
+  const latest=liveProgress[liveProgress.length-1];
+  const entries=liveProgress.slice(-6).reverse().map(progress=>
+    '<details class="archive-snapshot"><summary><span>'+escapeHtml(formatAsOf(progress.asOf))+'</span><b>5 PICKS</b></summary>'+
+    '<div class="archive-rows">'+rowsFor(progress)+'</div></details>'
+  ).join('');
+  return'<div class="h2"><span>RANK PROGRESS</span><span>'+liveProgress.length+' SNAPSHOTS</span></div>'+
+    '<div class="hint">Locked at '+escapeHtml(formatAsOf(liveBaseline.asOf))+' · saved in this browser.</div>'+
+    rowsFor(latest)+'<div class="h2"><span>RECENT CHECKS</span><span>NEWEST FIRST</span></div>'+entries;
+}
 function renderLivePanel(){
   if(!liveSnapshot)return;
   const byId=new Map(liveSnapshot.rows.map(r=>[r.id,r]));
-  const selected=livePicks.map(id=>byId.get(id)).filter(Boolean);
-  el.rows.innerHTML=selected.length?selected.map(r=>
-    '<div class="row live-pick"><span class="id">#'+r.position+'</span><span class="name" title="'+escapeHtml(r.name)+'">'+escapeHtml(r.name)+'</span>'+
-    '<span class="sc">'+rankChangeLabel(r)+'</span><button class="x" data-live-remove="'+escapeHtml(r.id)+'" aria-label="Remove '+escapeHtml(r.name)+'"'+(livePhase==='draft'?'':' disabled')+'>✕</button></div>').join('')
+  const baseline=new Map(liveBaseline?liveBaseline.rows.map(r=>[r.id,r]):[]);
+  const selected=livePicks.map(id=>({row:byId.get(id)||baseline.get(id),current:byId.get(id)})).filter(item=>item.row);
+  el.rows.innerHTML=selected.length?selected.map(({row,current})=>
+    '<div class="row live-pick"><span class="id">'+(current?'#'+row.position:'OUT')+'</span><span class="name" title="'+escapeHtml(row.name)+'">'+escapeHtml(row.name)+'</span>'+
+    '<span class="sc">'+(current?rankChangeLabel(row):'NOT LISTED')+'</span><button class="x" data-live-remove="'+escapeHtml(row.id)+'" aria-label="Remove '+escapeHtml(row.name)+'"'+(livePhase==='draft'?'':' disabled')+'>✕</button></div>').join('')
     :'<div class="hint">'+(livePhase==='draft'?'Choose five creators by name or by selecting their tracks. This feed has ranks and rank changes only; there is no score or star cap.':'No creators selected.')+'</div>';
   el.liveChooser.hidden=livePhase!=='draft';
   if(livePhase==='draft'){
@@ -962,13 +1084,13 @@ function renderLivePanel(){
     el.watch.hidden=false;
     el.watch.textContent='or just watch ranks';
   }else if(livePhase==='locked'){
-    el.ph.textContent=mode==='file'?'LOCKED · LOAD NEXT FILE':'LOCKED · WAITING FOR UPDATE';
-    el.lock.textContent=mode==='file'?'Waiting for next file':'Waiting for next update';
-    el.lock.disabled=true;
+    el.ph.textContent=liveProgress.length?'LOCKED · TRACKING PROGRESS':'LOCKED · WAITING FOR UPDATE';
+    el.lock.textContent='Start new draft';
+    el.lock.disabled=false;
     el.watch.hidden=true;
     const waitHint=mode==='file'?'Your picks are fixed. Use Load data file with a later public snapshot to compare ranks.':
       'Your five picks are fixed. The app will check after the next expected public update ('+escapeHtml(formatAsOf(new Date(liveNextFetch).toISOString()))+').';
-    el.rows.insertAdjacentHTML('beforeend','<div class="hint">'+waitHint+'</div>');
+    el.rows.insertAdjacentHTML('beforeend','<div class="hint">'+waitHint+'</div>'+renderLiveProgress());
   }else if(livePhase==='verdict'){
     el.ph.textContent='RANK VERDICT';
     el.lock.textContent='Draft again';
@@ -1031,7 +1153,7 @@ async function fetchLiveSnapshot(scheduled,showPhoto=true){
     const previous=demoRosterSource==='file'?null:liveSnapshot;
     if(previous&&Date.parse(snapshot.asOf)<=Date.parse(previous.asOf)){
       liveLastAttempt=attemptedAt;
-      liveNextFetch=Math.max(nextLiveFetchAt(previous.asOf,Date.now()),attemptedAt+UPDATE_MS);
+      liveNextFetch=Math.max(nextLiveFetchAt(previous.asOf),attemptedAt+UPDATE_MS);
       saveCachedSnapshot(previous,attemptedAt);
       setLiveError('');
       if(showPhoto){mode='live';say('No newer public snapshot yet. Current rank photo is unchanged.');renderLivePanel()}
@@ -1040,15 +1162,12 @@ async function fetchLiveSnapshot(scheduled,showPhoto=true){
     }
     liveSnapshot=snapshot;
     if(livePhase==='draft')livePicks=livePicks.filter(id=>snapshot.rows.some(r=>r.id===id));
-    if(livePhase==='locked'&&liveBaseline) {
-      liveResult=liveVerdict(liveBaseline,snapshot);
-      livePhase='verdict';
-    }
+    if(livePhase==='locked'&&liveBaseline)updateLockedProgress([snapshot]);
     liveLastAttempt=attemptedAt;
-    liveNextFetch=Math.max(nextLiveFetchAt(snapshot.asOf,Date.now()),attemptedAt+UPDATE_MS);
+    liveNextFetch=Math.max(nextLiveFetchAt(snapshot.asOf),attemptedAt+UPDATE_MS);
     saveCachedSnapshot(snapshot,attemptedAt);
     setLiveError('');
-    if(showPhoto){mode='live';renderLivePanel()}
+    if(showPhoto||livePhase==='locked'){mode='live';renderLivePanel()}
     else{
       mode='demo';
       if(!demoRoster.length||(phase==='draft'&&!picks.length))applyDemoRoster(snapshot,'live');
@@ -1060,7 +1179,7 @@ async function fetchLiveSnapshot(scheduled,showPhoto=true){
     liveNextFetch=Math.max(liveNextFetch,attemptedAt+UPDATE_MS);
     saveCachedSnapshot(liveSnapshot,attemptedAt);
     setLiveError(error&&error.message?error.message:'Unable to load public leaderboard.');
-    if(showPhoto&&liveSnapshot&&demoRosterSource==='live'){mode='live';renderLivePanel()}
+    if((showPhoto||livePhase==='locked')&&liveSnapshot){mode='live';renderLivePanel()}
     else{mode='demo';renderPanel()}
   }finally{
     liveLoading=false;
@@ -1082,10 +1201,12 @@ function liveAction(){
   if(livePhase==='draft'){
     if(livePicks.length!==5)return;
     liveBaseline=liveSnapshot;liveResult=null;livePhase='locked';
-  }else if(livePhase==='verdict'){
-    livePicks=[];liveBaseline=liveSnapshot;liveResult=null;livePhase='draft';
-  }else if(livePhase==='watching'){
-    livePicks=[];liveBaseline=liveSnapshot;liveResult=null;livePhase='draft';
+    liveProgress=[];
+    if(mode==='live')persistLiveLineup();
+    else clearPersistedLiveLineup();
+  }else if(livePhase==='verdict'||livePhase==='watching'||livePhase==='locked'){
+    livePicks=[];liveBaseline=liveSnapshot;liveResult=null;liveProgress=[];livePhase='draft';
+    clearPersistedLiveLineup();
   }
   renderLivePanel();
 }
@@ -1432,13 +1553,19 @@ function frame(ts){
 
 parseHash();resize();now=0;
 const hasCachedSnapshot=loadCachedSnapshot();
+const hasRestoredLiveLineup=restoreLiveLineup();
 sim=build(seed,monster);other=build(seed,!monster);
 syncMon();setHash();intro();renderPanel();
-fetchSnapshotHistory();
+const historyLoad=fetchSnapshotHistory();
 autoStartSound();
 addEventListener('resize',resize);
 requestAnimationFrame(frame);
-if(hasCachedSnapshot){
+if(hasRestoredLiveLineup){
+  historyLoad.then(()=>{
+    if(Date.now()>=liveNextFetch)fetchLiveSnapshot(true,true);
+    else scheduleLiveRefresh();
+  });
+}else if(hasCachedSnapshot){
   if(Date.now()>=liveNextFetch)fetchLiveSnapshot(true,false);
   else scheduleLiveRefresh();
 }else if(liveLastAttempt&&Date.now()<liveNextFetch){

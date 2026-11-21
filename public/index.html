@@ -75,6 +75,19 @@ button.wide:hover:not(:disabled){background:rgba(255,74,43,.08)}
 #taxline b{color:var(--hot)}
 .dl{display:flex;justify-content:space-between;color:var(--dim);padding:2px 0;animation:rin .4s both}
 .dl:first-child{color:var(--ink)}.dl:first-child b{color:var(--hot)}
+#historyArchive{margin-top:8px}
+.archive-actions{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.archive-actions button{font-size:10px}
+#historyStatus{font-size:10px}
+.archive-snapshot{border-top:1px solid var(--rule);padding:5px 0}
+.archive-snapshot summary{display:flex;justify-content:space-between;gap:8px;list-style:none;cursor:pointer;color:var(--ink)}
+.archive-snapshot summary::-webkit-details-marker{display:none}
+.archive-snapshot summary b{color:var(--dim);font-weight:400;white-space:nowrap}
+.archive-capture{color:var(--dim);font-size:10px;padding:3px 0}
+.archive-rows{max-height:220px;overflow:auto;scrollbar-width:thin}
+.archive-row{display:grid;grid-template-columns:34px minmax(0,1fr) 40px;gap:5px;padding:2px 0;border-top:1px solid var(--rule);color:var(--dim)}
+.archive-row .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+#historyBody a{display:inline-block;margin:5px 0;color:var(--dim);text-decoration:underline;text-underline-offset:3px}
 .big{font-size:22px;font-variant-numeric:tabular-nums}.big small{font-size:11px;color:var(--dim)}
 .meter{height:4px;background:var(--rule);margin:8px 0}
 .meter i{display:block;height:100%;width:0;background:var(--hot);transition:width 1.4s cubic-bezier(.2,.8,.2,1)}
@@ -124,6 +137,12 @@ button.wide:hover:not(:disabled){background:rgba(255,74,43,.08)}
   <div id="entry" hidden><span class="seal" id="seal">LOCKED</span><span id="code"></span></div>
   <button id="lock" class="wide" disabled>Lock lineup</button>
   <button id="watch" class="link">or just watch the week</button>
+  <div id="historyArchive">
+    <div class="h2"><span>SNAPSHOT ARCHIVE</span><span id="historyCount">—</span></div>
+    <div class="archive-actions"><button id="historyToggle" class="link" aria-expanded="false" disabled>Loading snapshots…</button><button id="historyRefresh" class="link">Refresh</button></div>
+    <div id="historyStatus" class="hint" aria-live="polite">Checking collected snapshots…</div>
+    <div id="historyBody" hidden></div>
+  </div>
   <div id="live" hidden>
     <div class="h2"><span>TWO WORLDS</span><span>YOUR LINEUP</span></div>
     <canvas id="spark" width="496" height="88"></canvas>
@@ -256,6 +275,7 @@ const shown={tot:0,rows:[]};
 let mode='demo',liveSnapshot=null,liveBaseline=null,livePicks=[],livePhase='draft',liveResult=null;
 let demoRoster=[],demoRosterAsOf='',demoRosterSource='none',pendingDemoSnapshot=null;
 let liveErrorText='',liveLastAttempt=0,liveNextFetch=0,liveTimer=0,liveHover=null,liveLoading=false,liveCacheError='';
+let snapshotHistory=[],historyLoading=true,historyError='',historyExpanded=false;
 const LIVE_URL='https://leaderboard.motion.game/api/leaderboard',UPDATE_MS=4*60*60*1000,UPDATE_GRACE_MS=7*60*1000;
 
 /* ---------- simulation ---------- */
@@ -754,8 +774,48 @@ const el={rows:$('#rows'),ph:$('#ph'),cnt:$('#cnt'),tot:$('#tot'),stars:$('#star
  mon:$('#mon'),snd:$('#snd'),spd:$('#spd'),mode:$('#mode'),refresh:$('#refresh'),loadFile:$('#loadFile'),dataFile:$('#dataFile'),badge:$('#modeBadge'),error:$('#liveError'),
  metric:$('#metric'),budgetLabel:$('#budgetLabel'),ceilingLabel:$('#ceilingLabel'),liveChooser:$('#liveChooser'),
  liveCandidates:$('#liveCandidates'),liveSearch:$('#liveSearch'),chooserTitle:$('#chooserTitle'),chooserMeta:$('#chooserMeta'),
- newWeek:$('#new'),share:$('#share'),save:$('#save'),note:$('#note')};
+ newWeek:$('#new'),share:$('#share'),save:$('#save'),note:$('#note'),historyCount:$('#historyCount'),
+ historyToggle:$('#historyToggle'),historyRefresh:$('#historyRefresh'),historyStatus:$('#historyStatus'),historyBody:$('#historyBody')};
 function setText(e,s){if(e._s!==s){e._s=s;e.textContent=s}}
+function renderSnapshotHistory(){
+  const count=snapshotHistory.length,latest=snapshotHistory[count-1];
+  el.historyCount.textContent=historyError?'ERROR':count+' '+(count===1?'SNAPSHOT':'SNAPSHOTS');
+  el.historyToggle.disabled=historyLoading||!!historyError||!count;
+  el.historyToggle.textContent=historyError?'Archive unavailable':!count?'No snapshots yet':historyExpanded?'Hide snapshots':'Show recent snapshots';
+  el.historyToggle.setAttribute('aria-expanded',String(historyExpanded));
+  el.historyRefresh.disabled=historyLoading;
+  el.historyStatus.textContent=historyLoading?'Checking collected snapshots…':
+    historyError?'Archive unavailable: '+historyError:
+    latest?'Latest: '+formatAsOf(latest.asOf)+' · '+latest.rows.length+' creators':
+    'No snapshots collected yet.';
+  el.historyBody.hidden=historyLoading||!!historyError||!historyExpanded||!count;
+  if(el.historyBody.hidden)return;
+  const recent=snapshotHistory.slice(-6).reverse();
+  const older=count>recent.length?'<div class="hint">Showing the 6 most recent of '+count+' snapshots.</div>':'';
+  const entries=recent.map(snapshot=>
+    '<details class="archive-snapshot"><summary><span>'+escapeHtml(formatAsOf(snapshot.asOf))+'</span><b>'+snapshot.rows.length+' CREATORS</b></summary>'+
+    '<div class="archive-capture">SOURCE CAPTURED '+escapeHtml(formatAsOf(snapshot.capturedAt))+'</div>'+
+    '<div class="archive-rows">'+snapshot.rows.map(row=>
+      '<div class="archive-row"><span>#'+row.position+'</span><span class="name" title="'+escapeHtml(row.name)+'">'+escapeHtml(row.name)+'</span><span>'+escapeHtml(rankChangeLabel(row))+'</span></div>'
+    ).join('')+'</div></details>'
+  ).join('');
+  el.historyBody.innerHTML=older+entries+'<a href="/api/history" target="_blank" rel="noopener">Open full JSON archive</a>';
+}
+async function fetchSnapshotHistory(){
+  historyLoading=true;renderSnapshotHistory();
+  try{
+    const response=await fetch('/api/history',{headers:{Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(15000)});
+    if(!response.ok)throw new Error('Snapshot history returned HTTP '+response.status+'.');
+    const data=await response.json();
+    if(!data||!Array.isArray(data.snapshots))throw new Error('Snapshot history response does not contain a snapshots list.');
+    snapshotHistory=data.snapshots.map(normalizeLiveSnapshot).sort((a,b)=>Date.parse(a.asOf)-Date.parse(b.asOf));
+    historyError='';
+  }catch(error){
+    historyError=error&&error.message?error.message:'Unable to load snapshot history.';
+  }finally{
+    historyLoading=false;renderSnapshotHistory();
+  }
+}
 function nextLiveFetchAt(asOf,now=Date.now()){
   let due=Date.parse(asOf)+UPDATE_MS+UPDATE_GRACE_MS;
   while(due<=now)due+=UPDATE_MS;
@@ -1254,6 +1314,11 @@ el.liveCandidates.addEventListener('click',e=>{
   renderLivePanel();
 });
 el.liveSearch.addEventListener('input',()=>mode==='demo'?renderDemoCandidates():renderLiveCandidates());
+el.historyToggle.addEventListener('click',()=>{
+  if(historyLoading||historyError||!snapshotHistory.length)return;
+  historyExpanded=!historyExpanded;renderSnapshotHistory();
+});
+el.historyRefresh.addEventListener('click',fetchSnapshotHistory);
 el.loadFile.addEventListener('click',()=>el.dataFile.click());
 el.dataFile.addEventListener('change',()=>{
   const file=el.dataFile.files&&el.dataFile.files[0];
@@ -1369,6 +1434,7 @@ parseHash();resize();now=0;
 const hasCachedSnapshot=loadCachedSnapshot();
 sim=build(seed,monster);other=build(seed,!monster);
 syncMon();setHash();intro();renderPanel();
+fetchSnapshotHistory();
 autoStartSound();
 addEventListener('resize',resize);
 requestAnimationFrame(frame);

@@ -4,7 +4,7 @@ This project archives only the public response served by Motion's leaderboard at
 
 ## Current deployment
 
-The Vercel project `cloud-chamber-motion` is deployed at [https://cloud-chamber-motion.vercel.app](https://cloud-chamber-motion.vercel.app). The Production environment has `CRON_SECRET` and both Upstash Redis settings configured. `/api/history` is responding and currently contains zero snapshots; the collector has not been run yet. Vercel Cron is configured to try collection daily at 12:07 UTC.
+The Vercel project `cloud-chamber-motion` is deployed at [https://cloud-chamber-motion.vercel.app](https://cloud-chamber-motion.vercel.app). The Production environment has `CRON_SECRET` and both Upstash Redis settings configured. At the latest check, `/api/history` contained one snapshot (`asOf` 12:00 UTC) with 79 creator rows. Vercel Cron is configured to try collection daily at 12:07 UTC.
 
 The four-hour GitHub Actions workflow is pushed to the repository, but it will not be able to call the collector until the repository variable `COLLECTOR_URL` and secret `CRON_SECRET` are added as described below.
 
@@ -15,6 +15,8 @@ The Chamber is served from `public/index.html`. **LIVE · Rank Photo** fetches t
 **DEMO (SIMULATED)** now uses the latest cached public roster as its draft pool when available: names, starting ranks, rank changes, and timestamp are real leaderboard data. Its weekly score paths, rank movement, monster/ghost world, and verdict calculations are generated simulation, not Motion results. The live snapshot is cached in browser `localStorage`; a public request is attempted on first load if there is no cache and refreshed no more often than once per four hours. A newer roster arriving during a round is held until the next round. A visible error is shown if loading fails; without cached data the app keeps its clearly marked generic simulated roster.
 
 The public leaderboard does not supply Motion Scores, stars, card rarities/boosts, or a score history. LIVE therefore has no star cap, score total, hindsight optimum, random-lineup percentile, or monster counterfactual. DEMO's star cap of 32 is an **ASSUMED** docs example, not current tournament data; its generated 1–8 star tiers and 1/1.5/2/2.5× boosts are also simulation placeholders, not actual card values. These boundaries appear in the UI and on saved DEMO plates. LIVE failures show an error and do not silently switch to simulated data.
+
+The Chamber's **Snapshot Archive** section loads `/api/history`, shows the latest capture and the six most recent snapshots, and expands each snapshot to its creator ranks and rank changes. Use **Refresh** after a scheduled collection; **Open full JSON archive** links to the complete response. API failures are shown in the section.
 
 Use **Load data file** or drag a file onto the page as a fallback. JSON may be one raw leaderboard response or the collector's `{ "snapshots": [...] }` response. CSV requires `id,name,position,delta,isNew,asOf,capturedAt` headers. Imported snapshots are labeled **FILE DATA · NOT LIVE**. A later imported snapshot can complete a locked rank comparison; file data is never labeled LIVE.
 

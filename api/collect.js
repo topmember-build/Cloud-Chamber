@@ -1,6 +1,6 @@
 const { timingSafeEqual } = require("node:crypto");
 const { redisCommand } = require("../lib/upstash");
-const { validateLeaderboard } = require("../lib/snapshot");
+const { normalizeLeaderboard, validateLeaderboard } = require("../lib/snapshot");
 
 const SOURCE_URL = "https://leaderboard.motion.game/api/leaderboard";
 const FOUR_HOURS_SECONDS = 4 * 60 * 60;
@@ -63,7 +63,7 @@ module.exports = async function collect(req, res) {
       return send(res, 502, { error: "The public leaderboard request failed" });
     }
 
-    const data = await response.json();
+    const data = normalizeLeaderboard(await response.json());
     const validationError = validateLeaderboard(data);
     if (validationError) return send(res, 502, { error: validationError });
 
